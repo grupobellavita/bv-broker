@@ -179,11 +179,18 @@ input:focus,select:focus{outline:none;border-color:var(--olv);}
     <div class="card-title">➕ Registrar movimiento</div>
     <div class="fg3">
       <div class="fi"><label>Tipo</label>
-        <select id="p-tipo">
+        <select id="p-tipo" onchange="togNDafecta()">
           <option value="cobro_pago_conjunto">⚡ Cobro Bordi + Pago Jose</option>
           <option value="cobro_bordi">Cobro de Bordi</option>
           <option value="pago_jose">Pago a Jose</option>
           <option value="cobro_nacho">Cobro Nacho (comisión)</option>
+          <option value="nota_debito">📄 Nota de débito</option>
+        </select></div>
+      <div class="fi" id="p-nd-wrap" style="display:none"><label>Afecta a</label>
+        <select id="p-nd-afecta">
+          <option value="ambos">Bordi + Jose</option>
+          <option value="bordi">Solo Bordi</option>
+          <option value="jose">Solo Jose</option>
         </select></div>
       <div class="fi"><label>Fecha</label><input type="date" id="p-fecha"></div>
       <div class="fi"><label>Forma</label>
@@ -230,6 +237,10 @@ input:focus,select:focus{outline:none;border-color:var(--olv);}
       <span style="color:var(--mut);font-size:12px">Total cobrado</span>
       <span id="sb-tot" style="font-size:17px;font-weight:700;color:var(--green)">$0</span>
     </div>
+    <div id="sb-nd-row" style="display:none;justify-content:space-between;padding-top:6px">
+      <span style="color:var(--mut);font-size:12px">Notas de débito (suman al saldo)</span>
+      <span id="sb-nd" style="font-size:15px;font-weight:700;color:var(--red)">$0</span>
+    </div>
   </div>
 </div>
 
@@ -248,6 +259,10 @@ input:focus,select:focus{outline:none;border-color:var(--olv);}
     <div style="display:flex;justify-content:space-between;padding-top:10px;border-top:1px solid var(--bor);margin-top:6px">
       <span style="color:var(--mut);font-size:12px">Total pagado</span>
       <span id="sj-tot" style="font-size:17px;font-weight:700;color:var(--green)">$0</span>
+    </div>
+    <div id="sj-nd-row" style="display:none;justify-content:space-between;padding-top:6px">
+      <span style="color:var(--mut);font-size:12px">Notas de débito (suman al saldo)</span>
+      <span id="sj-nd" style="font-size:15px;font-weight:700;color:var(--red)">$0</span>
     </div>
   </div>
 </div>
@@ -394,6 +409,9 @@ input:focus,select:focus{outline:none;border-color:var(--olv);}
         <div style="min-width:280px;background:#f5f8f5;border-radius:8px;padding:16px 20px;">
           <div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px;color:#555;border-bottom:1px solid #ddd;">
             <span>Total facturado</span><span id="ec-tot-f2" style="font-weight:600;">$0</span>
+          </div>
+          <div id="ec-nd-row" style="display:none;justify-content:space-between;padding:6px 0;font-size:13px;color:#555;border-bottom:1px solid #ddd;">
+            <span>Notas de débito</span><span id="ec-tot-nd" style="font-weight:600;color:#C0392B;">$0</span>
           </div>
           <div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px;color:#555;border-bottom:1px solid #ddd;">
             <span>Total cobrado</span><span id="ec-tot-c2" style="font-weight:600;color:#27AE60;">$0</span>
@@ -676,6 +694,12 @@ function limpiarForm() {
   $('fl-pb').value=30000; $('fl-pj').value=150000; calc();
 }
 
+function togNDafecta(){
+  const w=$('p-nd-wrap'); if(w) w.style.display = $('p-tipo').value==='nota_debito' ? '' : 'none';
+}
+const ND_B='nota_debito_bordi', ND_J='nota_debito_jose';
+const sumTipo=(pagos,t)=>pagos.filter(p=>p.tipo===t).reduce((s,p)=>s+p.monto,0);
+
 async function guardarPago() {
   const tipo=$('p-tipo').value, fecha=$('p-fecha').value;
   const forma=$('p-forma').value, ref=($('p-ref').value||'').trim();
@@ -696,6 +720,19 @@ async function guardarPago() {
       await sbInsert('pagos', {pago_id:id1, tipo:'cobro_bordi', fecha, forma, ref:ref||'', monto, notas:notas||'', ts});
       await sbInsert('pagos', {pago_id:id2, tipo:'pago_jose', fecha, forma, ref:ref||'', monto, notas:notas?notas+' (conjunto)':'conjunto', ts});
       toast('✅ Registrado en Bordi y Jose');
+    } else if (tipo === 'nota_debito') {
+      // Nota de débito (cheque sin fondos): suma deuda a Bordi y/o Jose
+      const afecta = $('p-nd-afecta').value;   // ambos | bordi | jose
+      const ts = new Date().toISOString();
+      const tipos = afecta==='ambos' ? ['nota_debito_bordi','nota_debito_jose']
+                  : afecta==='bordi' ? ['nota_debito_bordi'] : ['nota_debito_jose'];
+      const regs = tipos.map((t,i)=>({id:Date.now()+i, tipo:t, fecha, forma, ref, monto, notas, ts}));
+      regs.forEach(r=>pagos.push(r));
+      save(K.PAGOS, pagos);
+      for (const r of regs) {
+        await sbInsert('pagos', {pago_id:r.id, tipo:r.tipo, fecha:r.fecha, forma:r.forma, ref:r.ref||'', monto:r.monto, notas:r.notas||'', ts:r.ts});
+      }
+      toast('✅ Nota de débito registrada');
     } else {
       const pago={id:Date.now(),tipo,fecha,forma,ref,monto,notas,ts:new Date().toISOString()};
       pagos.push(pago); save(K.PAGOS,pagos);
@@ -832,10 +869,11 @@ function renderDash(){
   const sumCB=pagos.filter(p=>p.tipo==='cobro_bordi').reduce((s,p)=>s+p.monto,0);
   const sumPJ=pagos.filter(p=>p.tipo==='pago_jose').reduce((s,p)=>s+p.monto,0);
   const sumCN=pagos.filter(p=>p.tipo==='cobro_nacho').reduce((s,p)=>s+p.monto,0);
+  const ndB=sumTipo(pagos,ND_B), ndJ=sumTipo(pagos,ND_J);
   $('dg').innerHTML=[
     ['GANANCIA BRUTA','g',fmt(totG),ops.length+' operaciones'],
-    ['SALDO BORDI (TE DEBE)','r',fmt(totVB-sumCB),'Facturado '+fmt(totVB)+' · Cobrado '+fmt(sumCB)],
-    ['SALDO JOSE (LE DEBÉS)','r',fmt(totCJ-sumPJ),'Costo '+fmt(totCJ)+' · Pagado '+fmt(sumPJ)],
+    ['SALDO BORDI (TE DEBE)','r',fmt(totVB-sumCB+ndB),'Facturado '+fmt(totVB)+' · Cobrado '+fmt(sumCB)+(ndB?' · N. débito '+fmt(ndB):'')],
+    ['SALDO JOSE (LE DEBÉS)','r',fmt(totCJ-sumPJ+ndJ),'Costo '+fmt(totCJ)+' · Pagado '+fmt(sumPJ)+(ndJ?' · N. débito '+fmt(ndJ):'')],
     ['COMISIÓN COBRADA','',fmt(sumCN),'Pendiente '+fmt(totG-sumCN)],
     ['TOTAL FACTURADO BORDI','',fmt(totVB),'Ítems + fletes'],
     ['TOTAL COSTO JOSE','',fmt(totCJ),'Ítems + fletes'],
@@ -885,25 +923,33 @@ function renderCobros(){
   const cb=pagos.filter(p=>p.tipo==='cobro_bordi');
   const pj=pagos.filter(p=>p.tipo==='pago_jose');
   const cn=pagos.filter(p=>p.tipo==='cobro_nacho');
+  const ndb=pagos.filter(p=>p.tipo===ND_B), ndj=pagos.filter(p=>p.tipo===ND_J);
+  const sNDB=ndb.reduce((s,p)=>s+p.monto,0), sNDJ=ndj.reduce((s,p)=>s+p.monto,0);
   const sCB=cb.reduce((s,p)=>s+p.monto,0);
   const sPJ=pj.reduce((s,p)=>s+p.monto,0);
   const sCN=cn.reduce((s,p)=>s+p.monto,0);
   function plist(arr){
     if(!arr.length) return '<div class="empty">Sin registros</div>';
-    return arr.map(p=>`<div class="pr">
-      <div class="pi"><span>${dateD(p.fecha)} · ${p.forma}</span><span class="pref">${p.ref||''} ${p.notas?'· '+p.notas:''}</span></div>
-      <div style="display:flex;align-items:center;gap:8px"><span class="pm">${fmt(p.monto)}</span>
+    return arr.map(p=>{
+      const nd=p.tipo===ND_B||p.tipo===ND_J;
+      return `<div class="pr">
+      <div class="pi"><span>${dateD(p.fecha)} · ${p.forma}${nd?' · <b style="color:var(--red)">NOTA DE DÉBITO</b>':''}</span><span class="pref">${p.ref||''} ${p.notas?'· '+p.notas:''}</span></div>
+      <div style="display:flex;align-items:center;gap:8px"><span class="pm"${nd?' style="color:var(--red)"':''}>${nd?'+':''}${fmt(p.monto)}</span>
       <button class="btn bd" onclick="delPago(${p.id})">✕</button></div>
-    </div>`).join('');
+    </div>`;}).join('');
   }
+  const byFecha=(a,b)=>(a.fecha||'').localeCompare(b.fecha||'');
+  const cbAll=[...cb,...ndb].sort(byFecha), pjAll=[...pj,...ndj].sort(byFecha);
   $('c-cb').innerHTML=`<div class="card-title" style="color:var(--olv)">📥 Cobros Bordi</div>
     <div style="font-size:22px;font-weight:700;color:var(--gold);margin-bottom:3px">${fmt(sCB)}</div>
-    <div style="font-size:11px;color:var(--red);margin-bottom:12px">Saldo: ${fmt(totVB-sCB)}</div>
-    <div class="st">Movimientos</div>${plist(cb)}`;
+    <div style="font-size:11px;color:var(--red);margin-bottom:${sNDB?'3':'12'}px">Saldo: ${fmt(totVB-sCB+sNDB)}</div>
+    ${sNDB?`<div style="font-size:11px;color:var(--mut);margin-bottom:12px">Incluye notas de débito: ${fmt(sNDB)}</div>`:''}
+    <div class="st">Movimientos</div>${plist(cbAll)}`;
   $('c-pj').innerHTML=`<div class="card-title" style="color:#E07050">📤 Pagos Jose</div>
     <div style="font-size:22px;font-weight:700;color:var(--gold);margin-bottom:3px">${fmt(sPJ)}</div>
-    <div style="font-size:11px;color:var(--red);margin-bottom:12px">Saldo: ${fmt(totCJ-sPJ)}</div>
-    <div class="st">Movimientos</div>${plist(pj)}`;
+    <div style="font-size:11px;color:var(--red);margin-bottom:${sNDJ?'3':'12'}px">Saldo: ${fmt(totCJ-sPJ+sNDJ)}</div>
+    ${sNDJ?`<div style="font-size:11px;color:var(--mut);margin-bottom:12px">Incluye notas de débito: ${fmt(sNDJ)}</div>`:''}
+    <div class="st">Movimientos</div>${plist(pjAll)}`;
   $('c-cn').innerHTML=`<div class="card-title" style="color:var(--gold)">💼 Comisión Nacho</div>
     <div style="font-size:22px;font-weight:700;color:var(--gold);margin-bottom:3px">${fmt(sCN)}</div>
     <div style="font-size:11px;color:var(--red);margin-bottom:12px">Pendiente: ${fmt(totG-sCN)}</div>
@@ -918,10 +964,13 @@ async function delPago(id){
 }
 
 function renderCuentaBordi(){
-  const ops=loadOps(), pgs=loadPagos().filter(p=>p.tipo==='cobro_bordi');
+  const ops=loadOps(), allP=loadPagos();
+  const pgs=allP.filter(p=>p.tipo==='cobro_bordi');
+  const nds=allP.filter(p=>p.tipo===ND_B);
   const totF=ops.reduce((s,o)=>s+o.venta_total,0);
   const totP=pgs.reduce((s,p)=>s+p.monto,0);
-  const saldo=totF-totP;
+  const totND=nds.reduce((s,p)=>s+p.monto,0);
+  const saldo=totF-totP+totND;
   $('sb-saldo').textContent=fmt(saldo);
   $('sb-saldo').className='sv '+(saldo>0?'r':'g');
   $('sb-ops').innerHTML=ops.length
@@ -931,17 +980,24 @@ function renderCuentaBordi(){
       <td>${fmt(o.flete_vb)}</td><td style="font-weight:700;color:var(--gold)">${fmt(o.venta_total)}</td>
     </tr>`).join('')
     :'<tr><td colspan="6" class="empty">Sin operaciones</td></tr>';
-  $('sb-pagos').innerHTML=pgs.length
-    ?pgs.map(p=>`<div class="pr"><div class="pi"><span>${dateD(p.fecha)} · ${p.forma}</span><span class="pref">${p.ref||''}</span></div><span class="pm">${fmt(p.monto)}</span></div>`).join('')
+  const mv=[...pgs,...nds].sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||''));
+  $('sb-pagos').innerHTML=mv.length
+    ?mv.map(p=>p.tipo===ND_B
+      ?`<div class="pr"><div class="pi"><span>${dateD(p.fecha)} · ${p.forma} · <b style="color:var(--red)">NOTA DE DÉBITO</b></span><span class="pref">${p.ref||''} ${p.notas?'· '+p.notas:''}</span></div><span class="pm" style="color:var(--red)">+${fmt(p.monto)}</span></div>`
+      :`<div class="pr"><div class="pi"><span>${dateD(p.fecha)} · ${p.forma}</span><span class="pref">${p.ref||''}</span></div><span class="pm">${fmt(p.monto)}</span></div>`).join('')
     :'<div class="empty">Sin cobros registrados</div>';
   $('sb-tot').textContent=fmt(totP);
+  const sbn=$('sb-nd-row'); if(sbn){ sbn.style.display=totND?'flex':'none'; $('sb-nd').textContent=fmt(totND); }
 }
 
 function renderCuentaJose(){
-  const ops=loadOps(), pgs=loadPagos().filter(p=>p.tipo==='pago_jose');
+  const ops=loadOps(), allP=loadPagos();
+  const pgs=allP.filter(p=>p.tipo==='pago_jose');
+  const nds=allP.filter(p=>p.tipo===ND_J);
   const totC=ops.reduce((s,o)=>s+o.costo_total,0);
   const totP=pgs.reduce((s,p)=>s+p.monto,0);
-  const saldo=totC-totP;
+  const totND=nds.reduce((s,p)=>s+p.monto,0);
+  const saldo=totC-totP+totND;
   $('sj-saldo').textContent=fmt(saldo);
   $('sj-saldo').className='sv '+(saldo>0?'r':'g');
   $('sj-ops').innerHTML=ops.length
@@ -951,10 +1007,14 @@ function renderCuentaJose(){
       <td>${fmt(o.flete_cj)}</td><td style="font-weight:700;color:var(--gold)">${fmt(o.costo_total)}</td>
     </tr>`).join('')
     :'<tr><td colspan="6" class="empty">Sin operaciones</td></tr>';
-  $('sj-pagos').innerHTML=pgs.length
-    ?pgs.map(p=>`<div class="pr"><div class="pi"><span>${dateD(p.fecha)} · ${p.forma}</span><span class="pref">${p.ref||''}</span></div><span class="pm">${fmt(p.monto)}</span></div>`).join('')
+  const mv=[...pgs,...nds].sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||''));
+  $('sj-pagos').innerHTML=mv.length
+    ?mv.map(p=>p.tipo===ND_J
+      ?`<div class="pr"><div class="pi"><span>${dateD(p.fecha)} · ${p.forma} · <b style="color:var(--red)">NOTA DE DÉBITO</b></span><span class="pref">${p.ref||''} ${p.notas?'· '+p.notas:''}</span></div><span class="pm" style="color:var(--red)">+${fmt(p.monto)}</span></div>`
+      :`<div class="pr"><div class="pi"><span>${dateD(p.fecha)} · ${p.forma}</span><span class="pref">${p.ref||''}</span></div><span class="pm">${fmt(p.monto)}</span></div>`).join('')
     :'<div class="empty">Sin pagos registrados</div>';
   $('sj-tot').textContent=fmt(totP);
+  const sjn=$('sj-nd-row'); if(sjn){ sjn.style.display=totND?'flex':'none'; $('sj-nd').textContent=fmt(totND); }
 }
 
 
@@ -1221,7 +1281,7 @@ function imprimirRemito() {
 function abrirEstadoCuenta() {
   // Set default dates: first op date to today
   const ops = loadOps();
-  const pagos = loadPagos().filter(p => p.tipo === 'cobro_bordi');
+  const pagos = loadPagos().filter(p => p.tipo === 'cobro_bordi' || p.tipo === ND_B);
   const allDates = [...ops.map(o=>o.fecha), ...pagos.map(p=>p.fecha)].filter(Boolean).sort();
   if (allDates.length) {
     if (!document.getElementById('ec-desde').value)
@@ -1254,12 +1314,14 @@ function renderEstadoCuenta() {
     return true;
   });
 
-  const pagos = loadPagos().filter(p => {
-    if (p.tipo !== 'cobro_bordi') return false;
+  const pagosAll = loadPagos().filter(p => {
+    if (p.tipo !== 'cobro_bordi' && p.tipo !== ND_B) return false;
     if (desde && p.fecha < desde) return false;
     if (hasta && p.fecha > hasta) return false;
     return true;
   });
+  const pagos = pagosAll.filter(p => p.tipo === 'cobro_bordi');
+  const notasD = pagosAll.filter(p => p.tipo === ND_B);
 
   // Merge and sort chronologically
   const movs = [
@@ -1278,13 +1340,22 @@ function renderEstadoCuenta() {
       detalle: p.ref || p.notas || '',
       debe: 0,
       haber: p.monto,
+    })),
+    ...notasD.map(p => ({
+      fecha: p.fecha,
+      tipo: 'nd',
+      concepto: 'Nota de débito',
+      detalle: [p.ref, p.notas].filter(Boolean).join(' · '),
+      debe: p.monto,
+      haber: 0,
     }))
   ].sort((a, b) => a.fecha.localeCompare(b.fecha));
 
   // Calcular totales
   const totFact = ops.reduce((s, o) => s + o.venta_total, 0);
   const totCob  = pagos.reduce((s, p) => s + p.monto, 0);
-  const saldo   = totFact - totCob;
+  const totND   = notasD.reduce((s, p) => s + p.monto, 0);
+  const saldo   = totFact + totND - totCob;
 
   // Actualizar cards
   const fmtARS = n => '$' + Math.round(n).toLocaleString('es-AR');
@@ -1294,6 +1365,8 @@ function renderEstadoCuenta() {
   document.getElementById('ec-tot-f2').textContent = fmtARS(totFact);
   document.getElementById('ec-tot-c2').textContent = fmtARS(totCob);
   document.getElementById('ec-tot-s2').textContent = fmtARS(saldo);
+  document.getElementById('ec-tot-nd').textContent = fmtARS(totND);
+  document.getElementById('ec-nd-row').style.display = totND ? 'flex' : 'none';
 
   // Período label
   if (desde || hasta) {
@@ -1320,11 +1393,12 @@ function renderEstadoCuenta() {
     rowBg = !rowBg;
     const isOp   = m.tipo === 'op';
     const isPago = m.tipo === 'pago';
+    const isND   = m.tipo === 'nd';
     return `<tr style="background:${bg};">
       <td style="padding:9px 12px;color:#666;white-space:nowrap;">${dateD(m.fecha)}</td>
-      <td style="padding:9px 12px;font-weight:${isOp?'700':'500'};color:${isOp?'#1a3a2e':'#333'};">${m.concepto}</td>
+      <td style="padding:9px 12px;font-weight:${isOp||isND?'700':'500'};color:${isND?'#C0392B':isOp?'#1a3a2e':'#333'};">${m.concepto}</td>
       <td style="padding:9px 12px;color:#888;font-size:11px;">${m.detalle}</td>
-      <td style="padding:9px 12px;text-align:right;color:${isOp?'#C0392B':'#ccc'};font-weight:${isOp?'600':'400'};">${isOp ? fmtARS(m.debe) : '—'}</td>
+      <td style="padding:9px 12px;text-align:right;color:${isOp||isND?'#C0392B':'#ccc'};font-weight:${isOp||isND?'600':'400'};">${isOp||isND ? fmtARS(m.debe) : '—'}</td>
       <td style="padding:9px 12px;text-align:right;color:${isPago?'#27AE60':'#ccc'};font-weight:${isPago?'600':'400'};">${isPago ? fmtARS(m.haber) : '—'}</td>
       <td style="padding:9px 12px;text-align:right;font-weight:700;color:${saldoCorriente>0?'#C0392B':'#27AE60'};">${fmtARS(saldoCorriente)}</td>
     </tr>`;
